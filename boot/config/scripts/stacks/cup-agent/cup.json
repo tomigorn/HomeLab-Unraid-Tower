@@ -4,8 +4,15 @@
   "agent": true,
   "refresh_interval": "0 0 4 * * Sun",
   "ignore_update_type": "none",
+  "registries": {
+    "rollback.invalid": {
+      "ignore": true
+    }
+  },
   "images": {
-    "exclude": [],
+    "exclude": [
+      "rollback.invalid/"
+    ],
     "extra": []
   }
 }

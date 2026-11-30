@@ -20,7 +20,7 @@ BRIDGE_VOL="cup_socket_bridge"
 HOST_IP="192.168.1.101"
 PORT="8000"                       # also in firewall.sh; change both together
 
-CUP_IMAGE="ghcr.io/sergi0g/cup:v3.5.1"   # keep in step with fastpi's Cup
+CUP_IMAGE="ghcr.io/sergi0g/cup:v3.6.0"   # keep in step with fastpi's Cup
 PROXY_IMAGE="ghcr.io/tecnativa/docker-socket-proxy:0.3.0"
 SOCAT_IMAGE="alpine/socat:latest"
 
