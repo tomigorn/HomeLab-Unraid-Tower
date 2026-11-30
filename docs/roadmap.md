@@ -1,7 +1,7 @@
 # Roadmap (tower)
 
 ## Tower
-- 🔨 Update automation, tower part: plugins and Cup agent images from fastpi, Nextcloud and Unraid reported only (725e77b 57ed5c5, [docs/updates.md](updates.md)); next: owner answer below → fastpi spec `docs/working/specs/update-automation.md`
+- 🔨 Update automation, tower part: plugins and Cup agent images from fastpi, Nextcloud and Unraid reported only (725e77b 57ed5c5, [docs/updates.md](updates.md)); next: owner answer below → [fastpi spec](https://github.com/tomigorn/HomeLab-FastPi/blob/main/docs/specs/update-automation.md)
 - 📋 Nextcloud admin split phase 3 (SSO groups and policies, attended)
 
 ## Open questions
@@ -16,4 +16,4 @@
 
 ## Done
 - ✅ Tower: back to normal after the burn-in, Unraid 7.4.1 (2026-11-30) → [spec](specs/archive/back-to-normal.md)
-- ✅ Tower: waker parity, idle check fixed, tower sleeps again (2026-11-30) → fastpi spec `tower-waker-parity`
+- ✅ Tower: waker parity, idle check fixed, tower sleeps again (2026-11-30) → [fastpi spec](https://github.com/tomigorn/HomeLab-FastPi/blob/main/docs/specs/archive/tower-waker-parity.md)
