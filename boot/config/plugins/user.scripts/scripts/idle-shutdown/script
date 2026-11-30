@@ -22,8 +22,14 @@ set -uo pipefail
 # ---------------------------------------------------------------- configuration
 IDLE_MINUTES=30                 # required consecutive idle time before poweroff
 CHECK_INTERVAL_MINUTES=5        # must match the cron schedule
-INHIBIT_FILE="/boot/config/no-autoshutdown"
-STATE_FILE="/var/tmp/idle-shutdown.state"
+INHIBIT_FILE=${INHIBIT_FILE:-/boot/config/no-autoshutdown}
+STATE_FILE=${STATE_FILE:-/var/tmp/idle-shutdown.state}
+# Verdict of every run for fastpi's Prometheus (Tower-Waker scripts/tower-idle-pull.sh copies it). RAM, gone after a reboot.
+METRICS_FILE=${METRICS_FILE:-/var/local/tower-idle.prom}
+DISKSTATS=${DISKSTATS:-/proc/diskstats}
+VAR_INI=${VAR_INI:-/var/local/emhttp/var.ini}
+POWERDOWN=${POWERDOWN:-/usr/local/sbin/powerdown}
+NOTIFY_LIB=${NOTIFY_LIB:-/boot/config/scripts/lib/notify.sh}
 LOG_TAG="idle-shutdown"
 
 # Disks watched for activity. The HDD is listed first and treated strictly.
@@ -53,23 +59,26 @@ SSD_SECTOR_THRESHOLD=50000      # ~25 MiB per check window
 # uploading": it measures the Nextcloud data subvolume only, so Postgres and
 # Redis churn in appdata cannot mask or fake it. 1 MiB per window is roughly
 # 3.5 KB/s sustained - far below any real transfer.
-NC_SUBVOL="/mnt/data/nextcloud"
+NC_SUBVOL=${NC_SUBVOL:-/mnt/data/nextcloud}
+NC_DATA=${NC_DATA:-/mnt/data/nextcloud/data}
 NC_BYTES_THRESHOLD=$(( 1024 * 1024 ))
 
 REQUIRED_IDLE_CHECKS=$(( IDLE_MINUTES / CHECK_INTERVAL_MINUTES ))
 
-[[ -r /boot/config/scripts/lib/notify.sh ]] && . /boot/config/scripts/lib/notify.sh
+[[ -r "$NOTIFY_LIB" ]] && . "$NOTIFY_LIB"
 
 log() { logger -t "$LOG_TAG" "$1"; echo "$(date '+%F %T') $1"; }
 
 # ------------------------------------------------------------------- busy checks
-# Each check appends to $reasons if the system is doing something. Any single
-# reason resets the idle counter to zero.
+# Each check calls busy <key> <text> if the system is doing something. Any single
+# reason resets the idle counter to zero. The key is the metric label.
 reasons=()
+keys=()
+busy() { keys+=("$1"); reasons+=("$2"); }
 
 # 1. Manual inhibit -----------------------------------------------------------
 if [[ -f "$INHIBIT_FILE" ]]; then
-  reasons+=("inhibit file present ($INHIBIT_FILE)")
+  busy inhibit "inhibit file present ($INHIBIT_FILE)"
 fi
 
 # 2. Live client connections --------------------------------------------------
@@ -83,28 +92,28 @@ fi
 # alive on a background tab indefinitely, and counting them would mean a tab
 # left open six weeks ago silently disables all power saving. Use the inhibit
 # file while doing webGUI maintenance.
-check_port() { # check_port <port> <label>
+check_port() { # check_port <port> <key> <label>
   local n
   n=$(ss -tnH state established "( sport = :$1 )" 2>/dev/null | wc -l)
-  (( n > 0 )) && reasons+=("${n} ${2} connection(s)")
+  (( n > 0 )) && busy "$2" "${n} ${3} connection(s)"
 }
-check_port 22   SSH
-check_port 445  SMB
-check_port 139  SMB
-check_port 2049 NFS
+check_port 22   ssh SSH
+check_port 445  smb SMB
+check_port 139  smb SMB
+check_port 2049 nfs NFS
 
 # Console / PTY logins still matter, and `who` is the right tool for those.
 tty_sessions=$(who 2>/dev/null | wc -l)
-(( tty_sessions > 0 )) && reasons+=("${tty_sessions} console session(s)")
+(( tty_sessions > 0 )) && busy console "${tty_sessions} console session(s)"
 
 # Samba's own view, as a backstop for a client holding a share open.
 smb=$(smbstatus -b 2>/dev/null | grep -cE '^[0-9]+' || true)
-(( smb > 0 )) && reasons+=("${smb} SMB session(s)")
+(( smb > 0 )) && busy smb "${smb} SMB session(s)"
 
 # 4. Long-running data jobs ---------------------------------------------------
 for proc in rsync rclone restic duplicacy clamscan; do
   if pgrep -x "$proc" >/dev/null 2>&1; then
-    reasons+=("${proc} running")
+    busy data_job "${proc} running"
   fi
 done
 
@@ -121,7 +130,10 @@ if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx nextcloud; then
   # stack the two, so the machine would need ~55 quiet minutes rather than 30.
   #
   # Excluded endpoints are *background chatter*, not use:
-  #   cron.php, status.php        - our own jobs and health probes
+  #   cron.php, status.php,       - our own jobs and health probes; the
+  #   Blackbox-Exporter,            probe's User-Agent changed from "Blackbox
+  #   Nextcloud-Server-Crawler      Exporter" to "Blackbox-Exporter" (0.29), and
+  #                                 Nextcloud requests itself for setup checks
   #   notifications, heartbeat,   - an open browser tab polling itself. A tab
   #   csrftoken, serverinfo         left open on Nextcloud would otherwise keep
   #                                 the server awake indefinitely, exactly as a
@@ -133,33 +145,33 @@ if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx nextcloud; then
   # awake. Measured chatter from one idle tab: ~7 requests per 5 minutes.
   hits=$(docker logs --since "${CHECK_INTERVAL_MINUTES}m" nextcloud 2>&1 \
           | grep -E 'HTTP/1\.[01]"' \
-          | grep -v 'Blackbox Exporter' \
+          | grep -viE 'blackbox[ -]exporter|Nextcloud-Server-Crawler' \
           | grep -vE 'cron\.php|status\.php|/apps/serverinfo|/apps/notifications/api|/apps/user_status/api|/csrftoken' \
           | wc -l)
-  (( hits > 0 )) && reasons+=("${hits} Nextcloud request(s) in ${CHECK_INTERVAL_MINUTES}m")
+  (( hits > 0 )) && busy nextcloud_requests "${hits} Nextcloud request(s) in ${CHECK_INTERVAL_MINUTES}m"
 
   # A cron run that is still working (first runs take ~90s) should not be cut off.
   docker exec nextcloud pgrep -f "cron.php" >/dev/null 2>&1 && \
-    reasons+=("nextcloud cron still running")
+    busy nextcloud_cron "nextcloud cron still running"
 
   # In-progress chunked uploads leave chunk files under <datadir>/<user>/uploads/.
   # This catches a transfer that is running right now, independently of whether
   # anything has been logged or committed to the dataset yet.
-  if compgen -G "/mnt/data/nextcloud/data/*/uploads/*" >/dev/null 2>&1; then
-    reasons+=("Nextcloud upload in progress (chunks present)")
+  if compgen -G "$NC_DATA/*/uploads/*" >/dev/null 2>&1; then
+    busy nextcloud_upload "Nextcloud upload in progress (chunks present)"
   fi
 fi
 
 # 5. Array resync / parity operation ------------------------------------------
-resync=$(grep -oP 'mdResync="\K[0-9]+' /var/local/emhttp/var.ini 2>/dev/null || echo 0)
-[[ "${resync:-0}" != "0" ]] && reasons+=("array resync in progress")
+resync=$(grep -oP 'mdResync="\K[0-9]+' "$VAR_INI" 2>/dev/null || echo 0)
+[[ "${resync:-0}" != "0" ]] && busy resync "array resync in progress"
 
 # 6. btrfs scrub / balance ----------------------------------------------------
 if btrfs scrub status /mnt/data 2>/dev/null | grep -q "running"; then
-  reasons+=("btrfs scrub in progress")
+  busy scrub "btrfs scrub in progress"
 fi
 if btrfs balance status /mnt/data 2>/dev/null | grep -qi "running"; then
-  reasons+=("btrfs balance in progress")
+  busy balance "btrfs balance in progress"
 fi
 
 # 7. SMART self-test ----------------------------------------------------------
@@ -167,14 +179,14 @@ fi
 # drive, that is hours of work discarded.
 for d in $HDD $SSDS; do
   if smartctl -c "/dev/$d" 2>/dev/null | grep -qi "of test remaining\|in progress"; then
-    reasons+=("SMART self-test running on $d")
+    busy smart_test "SMART self-test running on $d"
   fi
 done
 
 # 8. Disk I/O since the previous check ----------------------------------------
 # Field 3 = device, field 6 = sectors read, field 10 = sectors written.
 read_counters() {
-  awk '$3 ~ /^(sdb|sdc|sdd|nvme0n1)$/ {print $3"="$6","$10}' /proc/diskstats | tr '\n' ' '
+  awk '$3 ~ /^(sdb|sdc|sdd|nvme0n1)$/ {print $3"="$6","$10}' "$DISKSTATS" | tr '\n' ' '
   # Current generation of the user-data subvolume. Reused via get_val below:
   # with no comma in the value, the "read" branch returns the whole number.
   printf 'ncgen=%s' "$(btrfs subvolume find-new "$NC_SUBVOL" 18446744073709551615 2>/dev/null | awk '/transid marker/{print $4}')"
@@ -206,13 +218,13 @@ if [[ -n "$prev_counters" ]]; then
   hdd_w_now=$(get_val "$now_counters" "$HDD" w)
   hdd_w_old=$(get_val "$prev_counters" "$HDD" w)
   hdd_delta=$(( hdd_w_now - hdd_w_old ))
-  (( hdd_delta > 0 )) && reasons+=("${HDD} wrote ${hdd_delta} sectors (SMR settle)")
+  (( hdd_delta > 0 )) && busy hdd_writes "${HDD} wrote ${hdd_delta} sectors (SMR settle)"
 
   for d in $SSDS; do
     w_now=$(get_val "$now_counters" "$d" w)
     w_old=$(get_val "$prev_counters" "$d" w)
     delta=$(( w_now - w_old ))
-    (( delta > SSD_SECTOR_THRESHOLD )) && reasons+=("${d} wrote ${delta} sectors")
+    (( delta > SSD_SECTOR_THRESHOLD )) && busy ssd_writes "${d} wrote ${delta} sectors"
   done
 
   # User data actually changed. This is the signal that catches a slow upload
@@ -220,18 +232,45 @@ if [[ -n "$prev_counters" ]]; then
   # a single large slow PUT produces no log line for its entire duration, and a
   # transfer under roughly 85 KB/s stays below the device-write threshold. The
   # subvolume receives new extents the whole time regardless.
+  #
+  # find-new lists extents with generation >= the one given, so it is asked from
+  # the generation after the last one seen. Nextcloud's own files (appdata_*:
+  # app store cache, previews made by cron; nextcloud.log) are not user data.
   nc_gen_old=$(get_val "$prev_counters" ncgen r)
   if [[ -n "$nc_gen_old" && "$nc_gen_old" != "0" ]]; then
-    nc_delta=$(btrfs subvolume find-new "$NC_SUBVOL" "$nc_gen_old" 2>/dev/null \
-                 | awk '$1 == "inode" {s += $7} END {print s + 0}')
+    nc_delta=$(btrfs subvolume find-new "$NC_SUBVOL" "$(( nc_gen_old + 1 ))" 2>/dev/null \
+                 | awk '$1 == "inode" { p = $0; sub(/^([^ ]+ ){16}/, "", p)
+                                        if (p !~ /^data\/appdata_/ && p !~ /^data\/[^\/]+\.log$/) s += $7 }
+                        END {print s + 0}')
     (( nc_delta > NC_BYTES_THRESHOLD )) && \
-      reasons+=("${NC_SUBVOL} received $(( nc_delta / 1024 )) KiB")
+      busy user_data "${NC_SUBVOL} received $(( nc_delta / 1024 )) KiB"
   fi
 fi
+
+# ---------------------------------------------------------------------- metrics
+write_metrics() { # write_metrics <idle checks> [<powerdown time>]
+  local k tmp="$METRICS_FILE.tmp" boot
+  boot=$(awk '/^btime /{print $2}' /proc/stat 2>/dev/null)
+  {
+    echo '# HELP tower_idle_busy What kept tower awake at the last idle check (1 = this reason).'
+    echo '# TYPE tower_idle_busy gauge'
+    for k in $(printf '%s\n' "${keys[@]}" | sort -u); do echo "tower_idle_busy{reason=\"$k\"} 1"; done
+    echo '# TYPE tower_idle_checks gauge'
+    echo "tower_idle_checks $1"
+    echo '# TYPE tower_idle_required_checks gauge'
+    echo "tower_idle_required_checks $REQUIRED_IDLE_CHECKS"
+    echo '# TYPE tower_boot_time_seconds gauge'
+    echo "tower_boot_time_seconds ${boot:-0}"
+    [[ -n ${2:-} ]] && { echo '# TYPE tower_idle_powerdown_timestamp_seconds gauge'; echo "tower_idle_powerdown_timestamp_seconds $2"; }
+    echo '# TYPE tower_idle_updated_timestamp_seconds gauge'
+    echo "tower_idle_updated_timestamp_seconds $(date +%s)"
+  } > "$tmp" 2>/dev/null && mv "$tmp" "$METRICS_FILE" 2>/dev/null
+}
 
 # --------------------------------------------------------------------- decision
 if (( ${#reasons[@]} > 0 )); then
   printf '%s\n%s\n' 0 "$now_counters" > "$STATE_FILE"
+  write_metrics 0
   log "BUSY - counter reset. Reasons: ${reasons[*]}"
   exit 0
 fi
@@ -243,8 +282,10 @@ idle_for=$(( count * CHECK_INTERVAL_MINUTES ))
 log "idle for ${idle_for}m (${count}/${REQUIRED_IDLE_CHECKS} checks)"
 
 if (( count < REQUIRED_IDLE_CHECKS )); then
+  write_metrics "$count"
   exit 0
 fi
+write_metrics "$count" "$(date +%s)"
 
 # ------------------------------------------------------------------- power down
 log "idle threshold reached (${IDLE_MINUTES}m) - powering down"
@@ -268,4 +309,4 @@ if command -v ethtool >/dev/null 2>&1; then
 fi
 
 # powerdown (not poweroff) stops the array and unmounts the pool cleanly.
-exec /usr/local/sbin/powerdown
+exec "$POWERDOWN"

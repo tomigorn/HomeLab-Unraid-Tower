@@ -56,6 +56,7 @@ DEPLOY_SHARES=1    ./deploy/deploy.sh   # also push share .cfg files
 DEPLOY_SCHEDULES=1 ./deploy/deploy.sh   # also push User Scripts schedules
 
 ./bin/wake-tower.sh                     # wake the server (~102s to a mounted array)
+./bin/test_idle_shutdown.sh             # idle-shutdown logic against fake tools (offline)
 ```
 
 Share configs and `schedule.json` are excluded by default because getting them
