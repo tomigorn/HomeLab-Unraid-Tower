@@ -69,6 +69,7 @@ has "new cup digest waits out the cool-down" 'ref="ghcr.io/sergi0g/cup:v3.6.0",r
 has "socat current" 'ref="alpine/socat:latest",result="current"'
 has "nextcloud only reported" 'project="nextcloud",tier="notify",ref="nextcloud:34.0.6-apache",result="available"'
 has "last run" 'auto_update_last_run_timestamp_seconds{host="tower"} 1000000'
+[[ $(grep -c '^# TYPE auto_update_\(result\|last_run_timestamp_seconds\) gauge$' "$T/out.prom") == 2 && $(grep -c '^# HELP' "$T/out.prom") == 0 ]] && ok "TYPE lines like auto_update.py, no HELP (node-exporter merges the files)" || bad "TYPE lines" "$(grep '^#' "$T/out.prom")"
 grep -qE '^(plugin update|docker (tag|load))' "$T/ssh.log" && bad "check mode changes nothing" "$(cat "$T/ssh.log")" || ok "check mode changes nothing"
 
 echo "== apply after the cool-down"

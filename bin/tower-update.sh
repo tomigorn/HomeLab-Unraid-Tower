@@ -39,7 +39,8 @@ row() { rows+=("$(printf 'auto_update_result{host="tower",project="%s",tier="%s"
 write_prom() {
   mkdir -p "$(dirname "$PROM")"
   local tmp; tmp=$(mktemp "$PROM.XXXXXX") || return 1
-  { printf '%s\n' "${rows[@]}"; echo "auto_update_last_run_timestamp_seconds{host=\"tower\"} $NOW"; } > "$tmp"
+  # same TYPE lines as auto_update.py writes: node-exporter refuses a family whose files disagree
+  { echo "# TYPE auto_update_result gauge"; printf '%s\n' "${rows[@]}"; echo "# TYPE auto_update_last_run_timestamp_seconds gauge"; echo "auto_update_last_run_timestamp_seconds{host=\"tower\"} $NOW"; } > "$tmp"
   chmod 0644 "$tmp"; mv "$tmp" "$PROM"
 }
 mkdir -p "$STATE" "$OUT"
