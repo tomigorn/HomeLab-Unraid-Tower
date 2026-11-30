@@ -34,7 +34,7 @@ docker run --rm -v "${OUT}:/out" "$SKOPEO" copy --override-arch amd64 --override
   docker://docker.io/library/alpine:3 dir:/out/alpine >/dev/null
 
 log "installing clamav into the amd64 rootfs"
-docker run --rm -v "${OUT}:/out" -v "${SRC}:/src:ro" "$HELPER" sh -euc '
+docker run --rm -e OWNER="$(id -u):$(id -g)" -v "${OUT}:/out" -v "${SRC}:/src:ro" "$HELPER" sh -euc '
   layer=$(sed -n "s/.*\"digest\": \"sha256:\([0-9a-f]*\)\".*/\1/p" /out/alpine/manifest.json | tail -1)
   mkdir /out/rootfs && tar -xzf "/out/alpine/$layer" -C /out/rootfs
   apk --root /out/rootfs --arch x86_64 --no-scripts --no-cache --update-cache add clamav-scanner clamav-libs freshclam >/dev/null
@@ -50,10 +50,14 @@ docker run --rm -v "${OUT}:/out" -v "${SRC}:/src:ro" "$HELPER" sh -euc '
   grep "^VERSION_ID" $r/etc/os-release
   sed -n "/^P:clamav-scanner$/,/^$/p" $r/lib/apk/db/installed | grep "^V:"
   tar -C $r --numeric-owner -cf /out/clamav-local_amd64.tar .
+  chown "$OWNER" /out/clamav-local_amd64.tar
   rm -rf /out/rootfs /out/alpine
 '
 log "built ${TAR} ($(du -h "$TAR" | cut -f1))"
 [[ "${1:-}" == "--build" ]] && exit 0
+
+# An unreadable tar would reach docker import as empty input and tag an empty image.
+[[ -r "$TAR" && -s "$TAR" ]] || { echo "!! ${TAR} not readable or empty, nothing loaded" >&2; exit 1; }
 
 log "loading on tower as ${IMAGE} (8 MB/s)"
 pv -L 8m "$TAR" | ssh tower-direct "docker import \
