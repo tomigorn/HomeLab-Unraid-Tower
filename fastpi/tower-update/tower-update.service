@@ -1,0 +1,7 @@
+[Unit]
+Description=Tower plugin and Cup agent image updates (only when tower is already awake, once a day; docs/updates.md)
+
+[Service]
+Type=oneshot
+ExecStart=%h/HomeLab-Unraid-Tower/bin/tower-update.sh --apply
+TimeoutStartSec=45min

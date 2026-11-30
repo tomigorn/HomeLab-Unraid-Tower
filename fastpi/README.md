@@ -12,6 +12,7 @@ tower's flash. Copy these by hand into the `HomeLab-FastPi` repo.
 | `traefik/dynamic/tower-wake.yml` | `Docker/Traefik/traefik/dynamic/` |
 | `traefik/dynamic/tower-wol.yml` | `Docker/Traefik/traefik/dynamic/` |
 | `tower-waker/.env.example` | `Docker/Tower-Waker/.env` |
+| `tower-update/tower-update.{service,timer}` | `~/.config/systemd/user/` (user timer, runs `bin/tower-update.sh --apply` from this repo; `docs/updates.md`) |
 
 ## What this achieves
 

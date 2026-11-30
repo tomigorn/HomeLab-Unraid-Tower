@@ -75,6 +75,7 @@ Build is in progress.
 - **`docs/05-todo.md`** — what is still open, ordered by risk. Start here.
 - **`docs/02-build-order.md`** — the live checklist, recording what is done and
   *how it was verified*.
+- **`docs/updates.md`** — what updates itself (plugins, Cup agent images; `bin/tower-update.sh` from fastpi) and what stays by hand (Unraid OS, Nextcloud).
 
 Working today: btrfs RAID1 mirror, 6TB array disk, Wake-on-LAN, idle auto
 power-off, Nextcloud with version history, hourly btrfs snapshots, and a local

@@ -1,0 +1,9 @@
+[Unit]
+Description=Try the tower update hourly at night; it runs once a day, only while tower is awake
+
+[Timer]
+OnCalendar=*-*-* 22,23,00,01,03,04,05:41:00 Europe/Zurich
+Persistent=false
+
+[Install]
+WantedBy=timers.target
