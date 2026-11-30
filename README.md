@@ -1,6 +1,6 @@
 # unraid-nas
 
-Configuration-as-code for a home Unraid NAS (`Tower`, Unraid 7.3.2).
+Configuration-as-code for a home Unraid NAS (`Tower`, Unraid 7.4.1).
 
 The point of this repo: the server's setup lives here as reviewable files, not as
 undocumented clicks in a web UI. If the flash drive dies, this repo plus a backup

@@ -188,7 +188,7 @@ All exclusive (Secondary storage = none) — see D4.
 
       | What | Where |
       |---|---|
-      | Container | `clamav` (`clamav-local:latest`, alpine 3 + ClamAV 1.4.6), runs the freshclam daemon |
+      | Container | `clamav` (`clamav-local:latest`, alpine 3 + ClamAV 1.4.7), runs the freshclam daemon |
       | Start / stop | `bash /boot/config/scripts/stacks/clamav/up.sh` / `down.sh`; Docker restarts it at array start |
       | Image | built on fastpi without emulation: `bin/clamav-image.sh` (amd64 rootfs + `apk --arch x86_64`, `pv -L 8m` → `docker import`) |
       | Scan roots | `/mnt/data/nextcloud` → `/scan/nextcloud`, `/mnt/data/appdata` → `/scan/appdata`; `/` → `/host` (ro, `all` only) |
