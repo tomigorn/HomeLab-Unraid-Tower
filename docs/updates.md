@@ -17,3 +17,8 @@
 | By hand | `bin/tower-update.sh` (check only, changes nothing), `bin/tower-update.sh --apply`; `TU_ONCE_A_DAY=0` for a second run the same day |
 | Test | `bash bin/test_tower_update.sh` (fake tower, registry, curl, pv) |
 | Pause | `systemctl --user disable --now tower-update.timer` |
+
+## Decisions
+- 2026-12-01 owner: hardware fault closed (cause was the PSU), board kept, the updater keeps applying changes.
+- 2026-12-01 owner: Nextcloud 34.0.6 applied (34.0.6.2).
+
