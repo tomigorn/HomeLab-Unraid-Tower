@@ -20,7 +20,8 @@
 set -uo pipefail
 
 # ---------------------------------------------------------------- configuration
-IDLE_MINUTES=30                 # required consecutive idle time before poweroff
+IDLE_MINUTES=15                 # required consecutive idle time before poweroff
+HDD_SETTLE_MINUTES=30           # and this long without a single write to the SMR HDD
 CHECK_INTERVAL_MINUTES=5        # must match the cron schedule
 INHIBIT_FILE=${INHIBIT_FILE:-/boot/config/no-autoshutdown}
 STATE_FILE=${STATE_FILE:-/var/tmp/idle-shutdown.state}
@@ -64,6 +65,7 @@ NC_DATA=${NC_DATA:-/mnt/data/nextcloud/data}
 NC_BYTES_THRESHOLD=$(( 1024 * 1024 ))
 
 REQUIRED_IDLE_CHECKS=$(( IDLE_MINUTES / CHECK_INTERVAL_MINUTES ))
+REQUIRED_HDD_CHECKS=$(( HDD_SETTLE_MINUTES / CHECK_INTERVAL_MINUTES ))
 
 [[ -r "$NOTIFY_LIB" ]] && . "$NOTIFY_LIB"
 
@@ -126,8 +128,8 @@ done
 # server permanently busy since nextcloud-cron fires every 5 minutes.
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx nextcloud; then
   # Look back one CHECK interval, not the whole idle window. The counter below
-  # is what accumulates to 30 minutes; using IDLE_MINUTES here as well would
-  # stack the two, so the machine would need ~55 quiet minutes rather than 30.
+  # is what accumulates to IDLE_MINUTES; using IDLE_MINUTES here as well would
+  # stack the two, so the machine would need ~2x IDLE_MINUTES of quiet.
   #
   # Excluded endpoints are *background chatter*, not use:
   #   cron.php, status.php,       - our own jobs and health probes; the
@@ -202,23 +204,34 @@ get_val() { # get_val "<counters>" <dev> <r|w>
 
 prev_counters=""
 prev_count=0
+prev_hdd_quiet=""
 if [[ -f "$STATE_FILE" ]]; then
   prev_count=$(sed -n '1p' "$STATE_FILE")
   prev_counters=$(sed -n '2p' "$STATE_FILE")
+  prev_hdd_quiet=$(sed -n '3p' "$STATE_FILE")
 fi
 prev_count=${prev_count:-0}
+# No state means a fresh boot, and the last power-down already waited for the HDD to settle.
+hdd_quiet=$REQUIRED_HDD_CHECKS
 
 if [[ -n "$prev_counters" ]]; then
   # The SMR drive is held to zero writes. After a write burst an SMR disk
   # reorganises its CMR media cache into shingled zones during idle time, and
-  # that work is not visible as host I/O. Requiring a full IDLE_MINUTES window
-  # with no writes at all gives it an uninterrupted settle period before power
-  # is cut. An interrupted reorganisation is not data loss - it resumes on next
-  # spin-up - but it costs write performance later, so it is worth avoiding.
+  # that work is not visible as host I/O. Requiring a full HDD_SETTLE_MINUTES
+  # window with no writes at all gives it an uninterrupted settle period before
+  # power is cut. It is counted separately from the idle counter, so other busy
+  # reasons do not restart it and a wake without HDD writes needs only
+  # IDLE_MINUTES. An interrupted reorganisation is not data loss - it resumes on
+  # next spin-up - but it costs write performance later, so it is worth avoiding.
   hdd_w_now=$(get_val "$now_counters" "$HDD" w)
   hdd_w_old=$(get_val "$prev_counters" "$HDD" w)
   hdd_delta=$(( hdd_w_now - hdd_w_old ))
-  (( hdd_delta > 0 )) && busy hdd_writes "${HDD} wrote ${hdd_delta} sectors (SMR settle)"
+  hdd_quiet=$(( ${prev_hdd_quiet:-0} + 1 ))
+  (( hdd_quiet > REQUIRED_HDD_CHECKS )) && hdd_quiet=$REQUIRED_HDD_CHECKS
+  if (( hdd_delta > 0 )); then
+    hdd_quiet=0
+    busy hdd_writes "${HDD} wrote ${hdd_delta} sectors (SMR settle)"
+  fi
 
   for d in $SSDS; do
     w_now=$(get_val "$now_counters" "$d" w)
@@ -259,6 +272,10 @@ write_metrics() { # write_metrics <idle checks> [<powerdown time>]
     echo "tower_idle_checks $1"
     echo '# TYPE tower_idle_required_checks gauge'
     echo "tower_idle_required_checks $REQUIRED_IDLE_CHECKS"
+    echo '# TYPE tower_idle_hdd_quiet_checks gauge'
+    echo "tower_idle_hdd_quiet_checks $hdd_quiet"
+    echo '# TYPE tower_idle_hdd_required_checks gauge'
+    echo "tower_idle_hdd_required_checks $REQUIRED_HDD_CHECKS"
     echo '# TYPE tower_boot_time_seconds gauge'
     echo "tower_boot_time_seconds ${boot:-0}"
     [[ -n ${2:-} ]] && { echo '# TYPE tower_idle_powerdown_timestamp_seconds gauge'; echo "tower_idle_powerdown_timestamp_seconds $2"; }
@@ -269,19 +286,19 @@ write_metrics() { # write_metrics <idle checks> [<powerdown time>]
 
 # --------------------------------------------------------------------- decision
 if (( ${#reasons[@]} > 0 )); then
-  printf '%s\n%s\n' 0 "$now_counters" > "$STATE_FILE"
+  printf '%s\n%s\n%s\n' 0 "$now_counters" "$hdd_quiet" > "$STATE_FILE"
   write_metrics 0
   log "BUSY - counter reset. Reasons: ${reasons[*]}"
   exit 0
 fi
 
 count=$(( prev_count + 1 ))
-printf '%s\n%s\n' "$count" "$now_counters" > "$STATE_FILE"
+printf '%s\n%s\n%s\n' "$count" "$now_counters" "$hdd_quiet" > "$STATE_FILE"
 
 idle_for=$(( count * CHECK_INTERVAL_MINUTES ))
-log "idle for ${idle_for}m (${count}/${REQUIRED_IDLE_CHECKS} checks)"
+log "idle for ${idle_for}m (${count}/${REQUIRED_IDLE_CHECKS} checks), SMR settle ${hdd_quiet}/${REQUIRED_HDD_CHECKS}"
 
-if (( count < REQUIRED_IDLE_CHECKS )); then
+if (( count < REQUIRED_IDLE_CHECKS || hdd_quiet < REQUIRED_HDD_CHECKS )); then
   write_metrics "$count"
   exit 0
 fi
@@ -291,7 +308,7 @@ write_metrics "$count" "$(date +%s)"
 log "idle threshold reached (${IDLE_MINUTES}m) - powering down"
 if declare -F notify_send >/dev/null; then
   notify_send normal "Auto power-off" \
-    "Idle ${IDLE_MINUTES}m with no sessions, jobs or disk writes. Wake with a WoL magic packet."
+    "Idle ${IDLE_MINUTES}m with no sessions, jobs or disk writes, HDD quiet ${HDD_SETTLE_MINUTES}m. Wake with a WoL magic packet."
 fi
 rm -f "$STATE_FILE"
 

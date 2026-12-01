@@ -258,10 +258,10 @@ See `00-hardware.md` for the measured wake cycle.
       file entry is required.
 
 - [x] **Idle auto power-off watchdog** — `scripts/user-scripts/idle-shutdown/`
-      Powers off after **30 minutes** with no SSH/SMB/NFS connections, console
+      Powers off after **15 minutes** (30 until 2026-12-01) with no SSH/SMB/NFS connections, console
       logins, running data jobs (rsync/rclone/restic/duplicacy/syncoid), array
       resync, btrfs scrub/balance, SMART self-test, or disk writes. Runs `*/5`, and is
-      stateful — six consecutive idle checks are required, so a single quiet
+      stateful — three consecutive idle checks are required, so a single quiet
       moment never triggers a shutdown.
 
       *Logic verified on the live system before scheduling:*
@@ -278,8 +278,8 @@ See `00-hardware.md` for the measured wake cycle.
          connections open on background tabs indefinitely; counting them would
          mean one forgotten tab silently disables all power saving.
 
-      **SMR guard:** the HDD must show *exactly zero* sectors written for the
-      full 30-minute window. After a write burst an SMR drive reorganises its
+      **SMR guard:** the HDD must show *exactly zero* sectors written for
+      30 minutes (`HDD_SETTLE_MINUTES`, its own counter since 2026-12-01: other busy reasons do not restart it, and a wake without HDD writes needs only the 15 idle minutes; a fresh boot counts as settled, the last power-down waited for it). After a write burst an SMR drive reorganises its
       CMR media cache into shingled zones during idle, and that work is not
       visible as host I/O. An interrupted reorganisation is not data loss (it
       resumes on next spin-up) but it costs write performance later.

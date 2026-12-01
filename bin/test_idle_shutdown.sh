@@ -41,8 +41,8 @@ metric() { grep -qF -- "$1" "$T/tower-idle.prom" 2>/dev/null; }
 
 echo "first run: no state yet"
 reset; run
-grep -q "idle for 5m (1/6 checks)" "$T/out" && ok "counts the first idle check" || bad "counts the first idle check" "$(cat "$T/out")"
-metric 'tower_idle_checks 1' && metric 'tower_idle_required_checks 6' && ok "metrics: idle checks" || bad "metrics: idle checks" "$(cat "$T/tower-idle.prom" 2>/dev/null)"
+grep -q "idle for 5m (1/3 checks)" "$T/out" && ok "counts the first idle check" || bad "counts the first idle check" "$(cat "$T/out")"
+metric 'tower_idle_checks 1' && metric 'tower_idle_required_checks 3' && ok "metrics: idle checks" || bad "metrics: idle checks" "$(cat "$T/tower-idle.prom" 2>/dev/null)"
 metric 'tower_idle_updated_timestamp_seconds ' && metric 'tower_boot_time_seconds ' && ok "metrics: timestamps" || bad "metrics: timestamps"
 ! grep -q 'tower_idle_busy{' "$T/tower-idle.prom" && ok "metrics: no busy reason while idle" || bad "metrics: no busy reason while idle"
 
@@ -54,7 +54,7 @@ cat > "$T/nclog" <<'EOF'
 192.168.1.2 - - [30/Nov/2026:01:41:07 +0000] "GET /status.php HTTP/1.1" 200 120 "-" "Mozilla/5.0"
 EOF
 run
-grep -q "idle for 10m (2/6 checks)" "$T/out" && ok "probe, crawler and status.php ignored" || bad "probe, crawler and status.php ignored" "$(cat "$T/out")"
+grep -q "idle for 10m (2/3 checks)" "$T/out" && ok "probe, crawler and status.php ignored" || bad "probe, crawler and status.php ignored" "$(cat "$T/out")"
 
 echo "a real Nextcloud request is use"
 echo '192.168.1.2 - - [30/Nov/2026:01:42:00 +0000] "GET /apps/files/ HTTP/1.1" 200 9000 "-" "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"' >> "$T/nclog"
@@ -64,11 +64,11 @@ metric 'tower_idle_busy{reason="nextcloud_requests"} 1' && metric 'tower_idle_ch
 
 echo "user data subvolume: only new user data counts"
 reset; extent 1346 data/appdata_ocug7ks3rc7y/appstore/apps.json 7143424; extent 1346 data/alice/files/old.pdf 2097152
-run; run
-grep -q "idle for 10m (2/6 checks)" "$T/out" && ok "extents of the generation already seen are not new" || bad "extents of the generation already seen are not new" "$(cat "$T/out")"
+run; disks 1016 5000; run; run
+grep -q "idle for 5m (1/3 checks)" "$T/out" && ok "extents of the generation already seen are not new" || bad "extents of the generation already seen are not new" "$(cat "$T/out")"
 echo 1347 > "$T/gen"; extent 1347 data/appdata_ocug7ks3rc7y/preview/1/2/3/4096-4096.jpg 5242880; extent 1347 data/nextcloud.log 2097152
 run
-grep -q "idle for 15m (3/6 checks)" "$T/out" && ok "app data and logs are not user data" || bad "app data and logs are not user data" "$(cat "$T/out")"
+grep -q "idle for 10m (2/3 checks)" "$T/out" && ok "app data and logs are not user data" || bad "app data and logs are not user data" "$(cat "$T/out")"
 echo 1348 > "$T/gen"; extent 1348 'data/alice/files/My Photos/new one.jpg' 2097152
 run
 busy "received 2048 KiB" && ok "a new user file counts" || bad "a new user file counts" "$(cat "$T/out")"
@@ -88,13 +88,25 @@ echo "SMR disk writes"
 reset; run; disks 1016 5000; run
 busy "sdb wrote 16 sectors" && metric 'tower_idle_busy{reason="hdd_writes"} 1' && ok "any HDD write resets" || bad "any HDD write resets" "$(cat "$T/out")"
 
-echo "power down after 30 min"
-reset; for _ in 1 2 3 4 5; do run; done
-[[ ! -e "$T/calls" ]] && ok "no power down before 6 checks" || bad "no power down before 6 checks" "$(cat "$T/calls")"
+echo "power down after 15 min when the SMR disk is settled"
+reset; for _ in 1 2; do run; done
+[[ ! -e "$T/calls" ]] && ok "no power down before 3 checks" || bad "no power down before 3 checks" "$(cat "$T/calls")"
 run
-grep -q "idle threshold reached" "$T/out" && grep -qx powerdown "$T/calls" && ok "powers down at the 6th idle check" || bad "powers down at the 6th idle check" "$(cat "$T/out")"
+grep -q "idle threshold reached" "$T/out" && grep -qx powerdown "$T/calls" && ok "powers down at the 3rd idle check" || bad "powers down at the 3rd idle check" "$(cat "$T/out")"
 grep -q "ethtool -s eth0 wol g" "$T/calls" && ok "re-arms WoL before powerdown" || bad "re-arms WoL before powerdown"
-metric 'tower_idle_checks 6' && metric 'tower_idle_powerdown_timestamp_seconds ' && ok "metrics: power down recorded" || bad "metrics: power down recorded" "$(cat "$T/tower-idle.prom")"
+metric 'tower_idle_checks 3' && metric 'tower_idle_powerdown_timestamp_seconds ' && ok "metrics: power down recorded" || bad "metrics: power down recorded" "$(cat "$T/tower-idle.prom")"
+
+echo "after an HDD write the SMR disk gets 30 min without writes"
+reset; run; disks 1016 5000; run
+metric 'tower_idle_hdd_quiet_checks 0' && metric 'tower_idle_hdd_required_checks 6' && ok "metrics: HDD settle reset" || bad "metrics: HDD settle reset" "$(cat "$T/tower-idle.prom")"
+for _ in 1 2 3; do run; done
+[[ ! -e "$T/calls" ]] && grep -q "SMR settle 3/6" "$T/out" && ok "no power down after 15 min idle while the HDD settles" || bad "no power down after 15 min idle while the HDD settles" "$(cat "$T/out")"
+FAKE_SS=22 run; run
+[[ ! -e "$T/calls" ]] && metric 'tower_idle_hdd_quiet_checks 5' && ok "other busy reasons do not reset the HDD settle" || bad "other busy reasons do not reset the HDD settle" "$(cat "$T/tower-idle.prom")"
+run
+[[ ! -e "$T/calls" ]] && ok "idle counter still restarts after the other reason" || bad "idle counter still restarts after the other reason" "$(cat "$T/out")"
+run
+grep -qx powerdown "$T/calls" 2>/dev/null && ok "powers down once 30 min HDD quiet and 15 min idle" || bad "powers down once 30 min HDD quiet and 15 min idle" "$(cat "$T/out")"
 
 echo
 echo "$PASS passed, $FAIL failed"

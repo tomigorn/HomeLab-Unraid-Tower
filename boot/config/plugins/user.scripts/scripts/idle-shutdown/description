@@ -1,1 +1,1 @@
-Powers the server off after 30 minutes with no interactive sessions, SMB clients, running data jobs, array/scrub/SMART operations, or disk writes. Wake it again with a WoL magic packet. Inhibit with: touch /boot/config/no-autoshutdown
+Powers the server off after 15 minutes with no interactive sessions, SMB clients, running data jobs, array/scrub/SMART operations, or disk writes, and 30 minutes without writes to the SMR HDD. Wake it again with a WoL magic packet. Inhibit with: touch /boot/config/no-autoshutdown

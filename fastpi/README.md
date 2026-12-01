@@ -16,7 +16,7 @@ tower's flash. Copy these by hand into the `HomeLab-FastPi` repo.
 
 ## What this achieves
 
-tower powers itself off after 30 minutes idle (D10). That saves roughly €57/yr
+tower powers itself off after 15 minutes idle, 30 after writes to its SMR HDD (D10). That saves roughly €57/yr
 but makes anything it hosts unreachable. A wake-on-request gate in front of it
 fixes that: a request arrives, the gate finds tower asleep, fires a magic
 packet, and holds the caller on a refreshing page until tower answers.
