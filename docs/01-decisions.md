@@ -259,6 +259,8 @@ the jobs work on an always-on machine, then introduce the power saving.
 
 **`/mnt/user/nextcloud/data`, never `/mnt/user/nextcloud` itself.**
 
+Since 2026-12-01 `up.sh` mounts the same folders through the pool path `/mnt/data/...` (shares are pool-only on `data`): Unraid's `shfs` FUSE layer cost ~40 ms per request. The `/data` subdirectory rule still holds.
+
 Unraid's `emhttpd` re-applies its permission model to every user share root at
 each array start:
 
