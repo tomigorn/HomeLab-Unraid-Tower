@@ -17,7 +17,8 @@ SECRETS="/boot/config/secrets/nextcloud.env"
 set -a; . "$SECRETS"; set +a
 
 NET="nextcloud"
-APPDATA="/mnt/user/appdata"
+# Pool paths, not /mnt/user: the shfs FUSE layer cost ~40 ms per request (shares are pool-only on "data", same folders).
+APPDATA="/mnt/data/appdata"
 # User files. NOTE the /data subdirectory - this is deliberate and load-bearing.
 #
 # Unraid's emhttpd runs `chmod 0777` + `chown nobody:users` on every user share
@@ -29,7 +30,7 @@ APPDATA="/mnt/user/appdata"
 # server means daily, since it powers itself off when idle.
 #
 # The reset is not recursive, so a subdirectory keeps its own permissions.
-NC_DATA="/mnt/user/nextcloud/data"
+NC_DATA="/mnt/data/nextcloud/data"
 HTTP_PORT="8080"                    # host port; reverse proxy will front this later
 
 PG_IMAGE="postgres:16-alpine"
@@ -53,6 +54,7 @@ docker network inspect "$NET" >/dev/null 2>&1 || {
   log "creating network $NET"; docker network create "$NET" >/dev/null
 }
 
+mountpoint -q /mnt/data || { echo "!! /mnt/data not mounted" >&2; exit 1; }
 mkdir -p "${APPDATA}/nextcloud-db" "${APPDATA}/nextcloud-redis" "${APPDATA}/nextcloud" "${NC_DATA}"
 
 # Re-assert the datadir mode. Harmless if already correct, and it repairs the
