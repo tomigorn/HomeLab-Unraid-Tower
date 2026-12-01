@@ -2,7 +2,7 @@
 
 ## unraid
 version="7.4.1"
-up 22 minutes
+up 3 minutes
 
 ## array
 mdNumDisks="1"
@@ -10,15 +10,15 @@ mdState="STARTED"
 fsState="Started"
 
 ## pool
-Data, RAID1: total=43.00GiB, used=40.48GiB
+Data, RAID1: total=43.00GiB, used=40.87GiB
 System, RAID1: total=32.00MiB, used=16.00KiB
-Metadata, RAID1: total=1.00GiB, used=31.77MiB
+Metadata, RAID1: total=2.00GiB, used=63.11MiB
 GlobalReserve, single: total=5.75MiB, used=0.00B
 
 ## subvolumes
-ID 256 gen 1290 top level 5 path appdata
-ID 257 gen 1276 top level 5 path nextcloud
-ID 258 gen 1290 top level 5 path system
+ID 256 gen 1767 top level 5 path appdata
+ID 257 gen 1685 top level 5 path nextcloud
+ID 258 gen 1767 top level 5 path system
 
 ## disks
 NAME      SIZE TYPE MODEL                                 SERIAL                   FSTYPE
@@ -38,12 +38,13 @@ zram0       0B disk
 nvme0n1 119.2G disk ShiJi 128GB M.2-NVMe                  AA00000000035            xfs
 
 ## containers
-clamav	Up 3 minutes (healthy)
-cup-socket-proxy-unix	Up 8 minutes
-cup-socket-proxy-ro	Up 8 minutes
-nextcloud	Up 8 minutes
-nextcloud-redis	Up 8 minutes
-nextcloud-db	Up 8 minutes (healthy)
+nextcloud	Up About a minute
+nextcloud-redis	Up About a minute
+nextcloud-db	Up About a minute (healthy)
+cup-agent	Up About a minute
+cup-socket-proxy-unix	Up About a minute
+cup-socket-proxy-ro	Up About a minute
+clamav	Up About a minute (healthy)
 
 ## scheduled jobs
 backup-local
