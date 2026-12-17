@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Tower updates, run on fastpi, never wakes tower: plugins (plugin update, rollback = old .plg forced) and the Cup agent images (skopeo amd64, throttled load, up.sh, rollback = old image re-tagged). Nextcloud stack and Unraid OS are only reported. Results as auto_update_result{host="tower"} for fastpi's digest.
+# Tower updates, run on fastpi, never wakes tower: plugins (plugin update, rollback = old .plg forced) and the images of the cup-agent and nextcloud stacks (skopeo amd64, throttled load, up.sh, verify with bin/tower-post-update-check.sh, rollback = old image re-tagged + up.sh; nextcloud: dump + snapshots first; a new Nextcloud version or Postgres major is one-way and only reported). Unraid OS: bin/tower-os-update.sh. Results as auto_update_result{host="tower"} for fastpi's digest.
 set -uo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: bin/tower-update.sh            check only: what is new (plugins, images), nothing changed on tower
-       bin/tower-update.sh --apply    also apply plugin updates and Cup agent images past the cool-down, with checks and rollback
+       bin/tower-update.sh --apply    also apply plugin updates and stack images past the cool-down, with backup, checks and rollback
        bin/tower-update.sh -h|--help
-Environment: TU_COOLDOWN_HOURS (24), TU_PROM (metrics file), TU_STATE (state dir), TU_OUT (image tars).
+Environment: TU_COOLDOWN_HOURS (24), TU_STACKS (cup-agent nextcloud), TU_FORCE_FAIL=<stack> (rollback drill), TU_PROM, TU_STATE, TU_OUT.
 Doc: docs/updates.md. Next: cat /var/lib/node-exporter/textfile/auto_update_tower.prom, or the 19:00 digest ("automatic updates last night", tower).
 EOF
 }
@@ -29,7 +29,6 @@ NOW=${TU_NOW:-$(date +%s)}
 DAY=$(date -d "@$NOW" +%F)
 WAIT=${TU_WAIT_SECS:-30}
 STACK=/boot/config/scripts/stacks
-AGENT_CONTAINERS="cup-agent cup-socket-proxy-ro cup-socket-proxy-unix"
 
 remote() { $SSH "$@" < /dev/null; }
 remote_in() { $SSH "$@"; }
@@ -85,64 +84,99 @@ for name in $(printf '%s\n' "${!have[@]}" | sort); do
 done
 
 # --- images -------------------------------------------------------------------
-# remote config digest (= docker image id) of the amd64 image behind a tag
-remote_id() {
-  local c
-  c=$($SKOPEO inspect --override-arch amd64 --override-os linux --raw --config "docker://$1" 2>/dev/null) || { sleep "${TU_RETRY_SECS:-20}"; c=$($SKOPEO inspect --override-arch amd64 --override-os linux --raw --config "docker://$1" 2>/dev/null); }
-  printf '%s' "$c" | sha256sum | sed 's/^/sha256:/; s/ .*//'
+# Every stack named in TU_STACKS whose image a registry serves (clamav-local is built on fastpi: bin/clamav-image.sh). A one-way image (a new Nextcloud version runs occ upgrade, a new Postgres major) is never applied: major_held row, by hand.
+# Apply per stack: backup first (nextcloud: bin/tower-nextcloud-backup.sh), old image tagged rollback.invalid/<repo>:<date>-tower, throttled load, up.sh, verify (containers running, 0 restarts, healthy, bin/tower-post-update-check.sh <stack>); on failure the old images are re-tagged and up.sh runs again.
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+STACKS_AUTO=${TU_STACKS:-cup-agent nextcloud}
+POSTCHECK=${TU_POSTCHECK:-$REPO/bin/tower-post-update-check.sh}
+NC_BACKUP=${TU_NC_BACKUP:-$REPO/bin/tower-nextcloud-backup.sh}
+TRIES=${TU_CHECK_TRIES:-12}
+KEEP=${TU_ROLLBACK_KEEP:-3}
+
+# raw config of the amd64 image behind a tag; its sha256 is the docker image id
+remote_cfg() {
+  $SKOPEO inspect --override-arch amd64 --override-os linux --raw --config "docker://$1" 2>/dev/null || { sleep "${TU_RETRY_SECS:-20}"; $SKOPEO inspect --override-arch amd64 --override-os linux --raw --config "docker://$1" 2>/dev/null; }
 }
+cfg_id() { printf '%s' "$1" | sha256sum | sed 's/^/sha256:/; s/ .*//'; }
+cfg_env() { python3 -c 'import json,sys; c=json.loads(sys.argv[1] or "{}"); print(next((e.split("=",1)[1] for e in (c.get("config") or {}).get("Env") or [] if e.startswith(sys.argv[2]+"=")), ""))' "$1" "$2" 2>/dev/null; }
+local_env() { remote "docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' '$1' 2>/dev/null" | sed -n "s/^$2=//p"; }
 local_id() { remote "docker image inspect -f '{{.Id}}' '$1' 2>/dev/null"; }
 image_refs() { remote "sed -n 's/^[A-Z_]*IMAGE=\"\\([^\"]*\\)\".*/\\1/p' $STACK/$1/up.sh"; }
+# the env key whose change makes an image one-way
+one_way_key() { case ${1%%[:@]*} in nextcloud|*/nextcloud) echo NEXTCLOUD_VERSION ;; postgres|*/postgres) echo PG_MAJOR ;; esac; }
 seen_since() { local f="$STATE/seen-$(tr '/:@' '___' <<< "$1")-${2#sha256:}"; [[ -e $f ]] || echo "$NOW" > "$f"; cat "$f"; }
-agents_ok() {
+names() { sed -n 's/^[[:space:]]*--name "\{0,1\}\([A-Za-z0-9_.-]*\).*/\1/p' "$REPO/boot/config/scripts/stacks/$1/up.sh"; }
+containers_ok() {
   local c
-  for c in $AGENT_CONTAINERS; do [[ $(remote "docker inspect -f '{{.State.Running}} {{.RestartCount}}' $c 2>/dev/null") == "true 0" ]] || return 1; done
-  curl -sf -m 10 http://192.168.1.101:8000/api/v3/json 2>/dev/null | grep -q '"images"'
+  for c in $(names "$1"); do
+    [[ $(remote "docker inspect -f '{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' $c 2>/dev/null") =~ ^running\ 0\ (healthy|none)$ ]] || return 1
+  done
+}
+stack_ok() {
+  local i
+  for ((i = 1; i <= TRIES; i++)); do
+    sleep "$WAIT"
+    containers_ok "$1" && $POSTCHECK "$1" > "$STATE/postcheck-$1.log" 2>&1 && return 0
+  done
+  return 1
 }
 
-due=(); dueold=(); duenew=()
-for ref in $(image_refs cup-agent); do
-  rid=$(remote_id "$ref"); lid=$(local_id "$ref")
-  if [[ $rid == "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" || -z $lid ]]; then row cup-agent auto "$ref" error "${lid:0:19}" "" "registry or tower did not answer" ""; continue; fi
-  [[ $rid == "$lid" ]] && { row cup-agent auto "$ref" current "${lid:7:12}" "${lid:7:12}" "" ""; continue; }
-  since=$(seen_since "$ref" "$rid")
-  if (( NOW - since < COOLDOWN )); then row cup-agent auto "$ref" waiting "${lid:7:12}" "${rid:7:12}" "cool-down" ""; continue; fi
-  if ((APPLY == 0)); then row cup-agent auto "$ref" available "${lid:7:12}" "${rid:7:12}" "check only" "bin/tower-update.sh --apply"; continue; fi
-  due+=("$ref"); dueold+=("$lid"); duenew+=("$rid")
+declare -a due=() dueold=() duenew=() duestack=()
+for stack in $STACKS_AUTO; do
+  for ref in $(image_refs "$stack"); do
+    cfg=$(remote_cfg "$ref"); rid=$(cfg_id "$cfg"); lid=$(local_id "$ref")
+    if [[ -z $cfg || -z $lid ]]; then row "$stack" auto "$ref" error "${lid:7:12}" "" "registry or tower did not answer" ""; continue; fi
+    [[ $rid == "$lid" ]] && { row "$stack" auto "$ref" current "${lid:7:12}" "${lid:7:12}" "" ""; continue; }
+    key=$(one_way_key "$ref")
+    if [[ -n $key ]]; then
+      old_v=$(local_env "$ref" "$key"); new_v=$(cfg_env "$cfg" "$key")
+      if [[ $old_v != "$new_v" ]]; then
+        row "$stack" notify "$ref" major_held "${old_v:-?}" "${new_v:-?}" "one-way: $key changes ($([[ $key == NEXTCLOUD_VERSION ]] && echo 'occ upgrade' || echo 'Postgres major')), by hand" "bin/tower-nextcloud-backup.sh pre-${new_v:-update}, then docs/updates.md"
+        continue
+      fi
+    fi
+    since=$(seen_since "$ref" "$rid")
+    if (( NOW - since < COOLDOWN )); then row "$stack" auto "$ref" waiting "${lid:7:12}" "${rid:7:12}" "cool-down" ""; continue; fi
+    if ((APPLY == 0)); then row "$stack" auto "$ref" available "${lid:7:12}" "${rid:7:12}" "check only" "bin/tower-update.sh --apply"; continue; fi
+    due+=("$ref"); dueold+=("$lid"); duenew+=("$rid"); duestack+=("$stack")
+  done
 done
-if ((${#due[@]})); then
+
+apply_stack() { # apply_stack <stack>: the due images of one stack, with backup, verify and rollback
+  local stack=$1 i ref tar failed="" res repo idx=()
+  for i in "${!due[@]}"; do [[ ${duestack[$i]} == "$stack" ]] && idx+=("$i"); done
+  ((${#idx[@]})) || return 0
   inhibit
-  failed=""
-  for i in "${!due[@]}"; do
-    ref=${due[$i]}; tar="$OUT/$(tr '/:@' '___' <<< "$ref").tar"
-    log "image $ref -> ${duenew[$i]:7:12}: copy, tag the old one, load"
+  if [[ $stack == nextcloud ]] && ! $NC_BACKUP pre-update >> "$STATE/backup.log" 2>&1; then
+    for i in "${idx[@]}"; do row "$stack" auto "${due[$i]}" error "${dueold[$i]:7:12}" "${duenew[$i]:7:12}" "backup failed, nothing changed" "bin/tower-nextcloud-backup.sh pre-update"; done
+    return 0
+  fi
+  for i in "${idx[@]}"; do
+    ref=${due[$i]}; tar="$OUT/$(tr '/:@' '___' <<< "$ref").tar"; repo=${ref%%[:@]*}
+    log "$stack: image $ref -> ${duenew[$i]:7:12}: copy, tag the old one, load"
+    rm -f "$tar"   # skopeo refuses to add to an existing docker-archive
     if ! $SKOPEO copy -q --override-arch amd64 --override-os linux "docker://$ref" "docker-archive:$tar:$ref" >/dev/null 2>&1; then failed="copy $ref"; break; fi
-    remote "docker tag '${dueold[$i]}' 'rollback.invalid/${ref%%[:@]*}:$DAY-tower'" || { failed="rollback tag $ref"; break; }
+    remote "docker tag '${dueold[$i]}' 'rollback.invalid/$repo:$DAY-tower'" || { failed="rollback tag $ref"; break; }
+    remote "docker image ls --format '{{.Repository}}:{{.Tag}}' 'rollback.invalid/$repo' | grep -- '-tower\$' | sort -r | tail -n +$((KEEP + 1)) | xargs -r docker image rm" >/dev/null 2>&1
     if ! pv -q -L 8m "$tar" | remote_in 'docker load' >/dev/null 2>&1; then failed="load $ref"; break; fi
   done
   if [[ -z $failed ]]; then
-    remote "bash $STACK/cup-agent/up.sh" >/dev/null 2>&1
-    sleep "$WAIT"
-    if agents_ok; then
-      for i in "${!due[@]}"; do row cup-agent auto "${due[$i]}" updated "${dueold[$i]:7:12}" "${duenew[$i]:7:12}" "" ""; done
-    else failed="check after up.sh"; fi
+    remote "bash $STACK/$stack/up.sh" >/dev/null 2>&1
+    if [[ ${TU_FORCE_FAIL:-} == "$stack" ]]; then failed="forced (rollback drill)"
+    elif ! stack_ok "$stack"; then failed="verify after up.sh: $(sed -n 's/^FAILED: //p' "$STATE/postcheck-$stack.log" 2>/dev/null | tail -1)"; failed=${failed%: }; fi
   fi
-  if [[ -n $failed ]]; then
-    log "cup-agent update failed ($failed), rolling back"
-    for i in "${!due[@]}"; do remote "docker tag '${dueold[$i]}' '${due[$i]}'"; done
-    remote "bash $STACK/cup-agent/up.sh" >/dev/null 2>&1
-    sleep "$WAIT"
-    if agents_ok; then res=rolled_back; else res=rollback_failed; fi
-    for i in "${!due[@]}"; do row cup-agent auto "${due[$i]}" "$res" "${dueold[$i]:7:12}" "${duenew[$i]:7:12}" "$failed" "$([[ $res == rollback_failed ]] && echo "ssh tower-direct bash $STACK/cup-agent/up.sh")"; done
+  if [[ -z $failed ]]; then
+    for i in "${idx[@]}"; do row "$stack" auto "${due[$i]}" updated "${dueold[$i]:7:12}" "${duenew[$i]:7:12}" "" ""; done
+    return 0
   fi
-fi
-
-# Nextcloud: stateful (occ upgrade on a new image), its up.sh recreates the whole stack: report only.
-for ref in $(image_refs nextcloud); do
-  rid=$(remote_id "$ref"); lid=$(local_id "$ref")
-  [[ -z $lid || $rid == "$lid" ]] && { row nextcloud notify "$ref" current "${lid:7:12}" "${lid:7:12}" "" ""; continue; }
-  row nextcloud notify "$ref" available "${lid:7:12}" "${rid:7:12}" "stateful: back up appdata + DB, then load and up.sh by hand" "docs/02-build-order.md (skopeo, pv -L 8m, docker load, up.sh)"
-done
+  log "$stack update failed ($failed), rolling back"
+  for i in "${idx[@]}"; do remote "docker tag '${dueold[$i]}' '${due[$i]}'"; done
+  remote "bash $STACK/$stack/up.sh" >/dev/null 2>&1
+  if stack_ok "$stack"; then res=rolled_back; else res=rollback_failed; fi
+  log "$stack: $res"
+  for i in "${idx[@]}"; do row "$stack" auto "${due[$i]}" "$res" "${dueold[$i]:7:12}" "${duenew[$i]:7:12}" "$failed" "$([[ $res == rollback_failed ]] && echo "ssh tower-direct bash $STACK/$stack/up.sh; bin/tower-post-update-check.sh $stack")"; done
+}
+for stack in $STACKS_AUTO; do apply_stack "$stack"; done
 
 write_prom
 echo "$DAY" > "$STATE/done-day"
