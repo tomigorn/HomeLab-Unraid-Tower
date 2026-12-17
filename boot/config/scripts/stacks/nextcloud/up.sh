@@ -8,7 +8,8 @@
 # nothing - that is the point. To change a setting, edit here and re-run.
 #
 # Run ON THE SERVER:  /boot/config/scripts/stacks/nextcloud/up.sh
-# Or from the repo:   ssh tower '/boot/config/scripts/stacks/nextcloud/up.sh'
+# Or from the repo:   ssh tower-direct '/boot/config/scripts/stacks/nextcloud/up.sh'
+# Stop: down.sh. Secrets: /boot/config/secrets/nextcloud.env (keys: .env.example). # leak-check: ok
 
 set -euo pipefail
 
@@ -17,6 +18,12 @@ SECRETS="/boot/config/secrets/nextcloud.env"
 set -a; . "$SECRETS"; set +a
 
 NET="nextcloud"
+SUBNET="172.20.0.0/16"              # fixed: the IPs below and Nextcloud's trusted proxies depend on it
+DB_IP="172.20.0.2"; NC_IP="172.20.0.3"; REDIS_IP="172.20.0.4"
+REDIS_USER="65180:65180"            # unique on tower (policy rule user_unique)
+# Passwords reach the containers as *_FILE, never as env (docker inspect and the Cup socket proxy would show them).
+RUN_SECRETS="/run/tower-secrets/nextcloud"   # a path, leak-check: ok
+PG_PW="/run/secrets/postgres_password"; ADMIN_PW="/run/secrets/admin_password"   # paths in the containers, leak-check: ok
 # Pool paths, not /mnt/user: the shfs FUSE layer cost ~40 ms per request (shares are pool-only on "data", same folders).
 APPDATA="/mnt/data/appdata"
 # User files. NOTE the /data subdirectory - this is deliberate and load-bearing.
@@ -50,9 +57,25 @@ TRUSTED_DOMAINS="$(echo "$TRUSTED_DOMAINS" | xargs)"   # trim
 
 log() { echo ">>> $*"; }
 
-docker network inspect "$NET" >/dev/null 2>&1 || {
-  log "creating network $NET"; docker network create "$NET" >/dev/null
+recreate() { # recreate <name>  - remove an existing container so config changes apply
+  docker rm -f "$1" >/dev/null 2>&1 && log "removed old container: $1" || true
 }
+
+# A network made without --subnet takes no --ip: recreate it once (the containers on it go first).
+if docker network inspect "$NET" >/dev/null 2>&1 && [[ $(docker network inspect -f '{{index .Labels "tower.ipam"}}' "$NET") != fixed ]]; then
+  log "network $NET has no fixed subnet: recreating it"
+  for c in nextcloud nextcloud-redis nextcloud-db; do recreate "$c"; done
+  docker network rm "$NET" >/dev/null
+fi
+docker network inspect "$NET" >/dev/null 2>&1 || {
+  log "creating network $NET ($SUBNET)"; docker network create --subnet "$SUBNET" --label tower.ipam=fixed "$NET" >/dev/null
+}
+
+# one file per password, in RAM, readable inside the containers (postgres re-reads it as uid 70); the folder is root-only on the host
+install -d -m 700 "$RUN_SECRETS"
+printf '%s' "$POSTGRES_PASSWORD" > "$RUN_SECRETS/postgres_password"
+printf '%s' "$NEXTCLOUD_ADMIN_PASSWORD" > "$RUN_SECRETS/admin_password"
+chmod 444 "$RUN_SECRETS/postgres_password" "$RUN_SECRETS/admin_password"
 
 mountpoint -q /mnt/data || { echo "!! /mnt/data not mounted" >&2; exit 1; }
 mkdir -p "${APPDATA}/nextcloud-db" "${APPDATA}/nextcloud-redis" "${APPDATA}/nextcloud" "${NC_DATA}"
@@ -61,10 +84,6 @@ mkdir -p "${APPDATA}/nextcloud-db" "${APPDATA}/nextcloud-redis" "${APPDATA}/next
 # state after anything has reset it. www-data is uid/gid 33 in the container.
 chown 33:33 "${NC_DATA}" 2>/dev/null || true
 chmod 770   "${NC_DATA}" 2>/dev/null || true
-
-recreate() { # recreate <name>  - remove an existing container so config changes apply
-  docker rm -f "$1" >/dev/null 2>&1 && log "removed old container: $1" || true
-}
 
 # On an empty html volume the image entrypoint copies ~600 MB of code at full
 # speed. The old ZFS pool crashed under such write bursts (2026-10-17), so lay
@@ -83,11 +102,15 @@ log "starting nextcloud-db (${PG_IMAGE})"
 docker run -d \
   --name nextcloud-db \
   --network "$NET" \
+  --ip "$DB_IP" \
   --restart unless-stopped \
   -v "${APPDATA}/nextcloud-db:/var/lib/postgresql/data" \
+  -v "${RUN_SECRETS}/postgres_password:/run/secrets/postgres_password:ro" \
   -e POSTGRES_DB="$POSTGRES_DB" \
   -e POSTGRES_USER="$POSTGRES_USER" \
-  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+  -e POSTGRES_PASSWORD_FILE="$PG_PW" \
+  --security-opt no-new-privileges:true \
+  --memory 1g \
   --health-cmd="pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" \
   --health-interval=10s --health-retries=12 \
   "$PG_IMAGE" >/dev/null
@@ -96,11 +119,19 @@ docker run -d \
 # Nextcloud uses Redis for file locking and as a memory cache. Without it
 # Nextcloud logs a warning and concurrent access is noticeably slower.
 recreate nextcloud-redis
+chown -R "$REDIS_USER" "${APPDATA}/nextcloud-redis"
 log "starting nextcloud-redis (${REDIS_IMAGE})"
 docker run -d \
   --name nextcloud-redis \
   --network "$NET" \
+  --ip "$REDIS_IP" \
   --restart unless-stopped \
+  --user "$REDIS_USER" \
+  --read-only --tmpfs /tmp:size=8m \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 256m \
+  --health-cmd 'redis-cli ping | grep -q PONG' --health-interval=30s --health-retries=3 \
   -v "${APPDATA}/nextcloud-redis:/data" \
   "$REDIS_IMAGE" redis-server --save 60 1 --loglevel warning >/dev/null
 
@@ -121,23 +152,30 @@ log "starting nextcloud (${NC_IMAGE})"
 docker run -d \
   --name nextcloud \
   --network "$NET" \
+  --ip "$NC_IP" \
   --restart unless-stopped \
   --add-host "$SSO_HOST" \
   -p "${HTTP_PORT}:80" \
   -v "${APPDATA}/nextcloud:/var/www/html" \
   -v "${NC_DATA}:/var/www/html/data" \
+  -v "${RUN_SECRETS}/postgres_password:/run/secrets/postgres_password:ro" \
+  -v "${RUN_SECRETS}/admin_password:/run/secrets/admin_password:ro" \
   -e POSTGRES_HOST="nextcloud-db" \
   -e POSTGRES_DB="$POSTGRES_DB" \
   -e POSTGRES_USER="$POSTGRES_USER" \
-  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+  -e POSTGRES_PASSWORD_FILE="$PG_PW" \
   -e REDIS_HOST="nextcloud-redis" \
   -e NEXTCLOUD_ADMIN_USER="$NEXTCLOUD_ADMIN_USER" \
-  -e NEXTCLOUD_ADMIN_PASSWORD="$NEXTCLOUD_ADMIN_PASSWORD" \
+  -e NEXTCLOUD_ADMIN_PASSWORD_FILE="$ADMIN_PW" \
   -e NEXTCLOUD_TRUSTED_DOMAINS="$TRUSTED_DOMAINS" \
   -e NEXTCLOUD_DATA_DIR="/var/www/html/data" \
   -e OVERWRITEPROTOCOL="https" \
   -e OVERWRITECLIURL="$PUBLIC_URL" \
   -e TRUSTED_PROXIES="$TRUSTED_PROXIES" \
+  --security-opt no-new-privileges:true \
+  --memory 3g \
+  --health-cmd 'curl -fsS -o /dev/null -H "Host: localhost" http://localhost/status.php' \
+  --health-interval=30s --health-timeout=10s --health-retries=3 --health-start-period=120s \
   "$NC_IMAGE" >/dev/null
 
 log "done. containers:"

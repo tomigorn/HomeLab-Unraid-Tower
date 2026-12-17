@@ -16,6 +16,7 @@ IMAGE="clamav-local:latest"
 BASE="/mnt/data/appdata/clamav"
 STATE="/mnt/data/system/clamav/state"   # outside the scan roots: new would list its own temp files
 DB_VOL="clamav_db"                # docker vDisk: rebuildable, kept out of snapshots and backups
+NET="clamav"; SUBNET="172.25.0.0/24"; IP="172.25.0.2"   # own network: the default bridge takes no fixed IP
 
 log() { echo ">>> $*"; }
 
@@ -27,10 +28,13 @@ chmod 700 "${BASE}/quarantine"
 docker volume inspect "$DB_VOL" >/dev/null 2>&1 || docker volume create "$DB_VOL" >/dev/null
 
 docker rm -f clamav >/dev/null 2>&1 && log "removed old container: clamav" || true
+docker network inspect "$NET" >/dev/null 2>&1 || { log "creating network $NET ($SUBNET)"; docker network create --subnet "$SUBNET" --label tower.ipam=fixed "$NET" >/dev/null; }
 log "starting clamav"
 # find mode, not SCAN_BTRFS=1: find-new needs CAP_SYS_ADMIN, too much for the process that parses hostile files.
 docker run -d \
   --name clamav \
+  --network "$NET" \
+  --ip "$IP" \
   --restart unless-stopped \
   -e HOST=tower \
   -e SCAN_ROOTS="/scan/nextcloud /scan/appdata" \
