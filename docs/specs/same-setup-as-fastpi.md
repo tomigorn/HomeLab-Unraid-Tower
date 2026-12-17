@@ -24,3 +24,17 @@ tower's containers follow the same template, container rules and secret handling
 - 2026-12-17 owner: "same setup on ai-server and on tower … secrets don't leak"; "updating everything possible automatically, with rollback; on fail, notify me".
 - 2026-12-17 owner: keep the `docker run` scripts (1B), check the rules on the running containers; shared scripts as identical copies + parity test (2A).
 - 2026-12-17 owner OK ("as you recommend"): spec approved, weekly run (existing Sat 03:20 wake).
+
+## Status (2026-12-17, verifier 9/9)
+| # | State | Evidence |
+|---|---|---|
+| 1 | ✅ | `TOWER=1 checks/tests/test_stack_template.sh` 25/0; networks recreated on their subnets after dump + snapshots `pre-fixed-ip-20261217`; Nextcloud status, occ, SSO redirect ok |
+| 2 | ✅ | `python3 checks/scripts/tower_policy.py`: 0 violations, 16 reviewed exceptions |
+| 3 | 🔨 | parity test green; the `policy_check.py` copy is not committed: the pre-commit leak hook flags its regex lines (owner decision) |
+| 4 | ✅ | `bin/tower-post-update-check.sh all` 26/0 |
+| 5 | ✅ | drill 23:15: forced failure on socat, old image re-tagged, `up.sh`, `rolled_back` verified |
+| 6 | 🔨 | real maintenance run 23:24: 5/5 steps (OS current); reboot branch tested with fakes only, live after the next Unraid patch |
+| 7 | ✅ | `TowerUpdateFailed` fired 23:14:19, Telegram + email sent 23:14:51 |
+| 8 | 🔨 | `major_held` rows in the nightly update digest; the Monday weekly digest (fastpi `weekly-digest.yml`) does not list them yet |
+| 9 | 🔨 | tests, README, updates.md done; host file (claude-config) not changed |
+
