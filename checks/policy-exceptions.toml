@@ -1,0 +1,102 @@
+# Exceptions to the container policy on tower (checks/scripts/tower_policy.py; format = fastpi's Docker/_global/policy-exceptions.toml), reviewed like code.
+# One [[exception]] per project (= stack folder) / service (= container name) / rule; reason is required. Remove the entry with the fix: a stale entry fails the check.
+# Rules: ipv4_address user user_unique cap_drop no_new_privileges healthcheck image_pinned env_secret, tower only: read_only memory_limit docker_sock
+
+# --- Nextcloud stack: official images whose entrypoints start as root (backlog: dedicated uid + chown of the data, a stateful change)
+[[exception]]
+project = "nextcloud"
+service = "nextcloud"
+rule = "user"
+reason = "official apache image: the entrypoint runs as root (code sync, occ upgrade via su www-data), Apache drops to www-data"
+
+[[exception]]
+project = "nextcloud"
+service = "nextcloud"
+rule = "cap_drop"
+reason = "entrypoint chowns and switches user (CHOWN, SETUID, SETGID, DAC_OVERRIDE); a reduced cap set needs a tested list first (backlog)"
+
+[[exception]]
+project = "nextcloud"
+service = "nextcloud"
+rule = "read_only"
+reason = "Apache and PHP write to /tmp, /var/run/apache2 and the code volume at start; not tested read-only yet (backlog)"
+
+[[exception]]
+project = "nextcloud"
+service = "nextcloud-db"
+rule = "user"
+reason = "official postgres image: entrypoint starts as root and drops to postgres (uid 70); a fixed uid needs a chown of the live DB dir (backlog, with a dump first)"
+
+[[exception]]
+project = "nextcloud"
+service = "nextcloud-db"
+rule = "cap_drop"
+reason = "same as user: the root entrypoint needs CHOWN/SETUID/SETGID until it runs under its own uid"
+
+[[exception]]
+project = "nextcloud"
+service = "nextcloud-db"
+rule = "read_only"
+reason = "postgres writes /var/run/postgresql and /tmp; needs tmpfs mounts tested against the live DB first (backlog)"
+
+# --- Cup agent: tower's containers in fastpi's Cup
+[[exception]]
+project = "cup-agent"
+service = "cup-agent"
+rule = "user"
+reason = "reads cup.json from the vfat flash, which only root can read (mode 600 on /boot); read-only, no caps, no-new-privileges"
+
+[[exception]]
+project = "cup-agent"
+service = "cup-agent"
+rule = "healthcheck"
+reason = "distroless image (only /cup, no shell or wget); checked from fastpi instead: tower-update.sh agents_ok and Cup's API"
+
+[[exception]]
+project = "cup-agent"
+service = "cup-socket-proxy-ro"
+rule = "docker_sock"
+reason = "it is the proxy: mounts the socket :ro and allows only GET on containers/images/info/version (POST=0)"
+
+[[exception]]
+project = "cup-agent"
+service = "cup-socket-proxy-ro"
+rule = "user"
+reason = "haproxy needs root to open the root-owned docker.sock; caps reduced to CHOWN/SETUID/SETGID/DAC_OVERRIDE"
+
+[[exception]]
+project = "cup-agent"
+service = "cup-socket-proxy-ro"
+rule = "read_only"
+reason = "the image renders haproxy.cfg from env at start (same as fastpi's Docker-Socket-Proxy)"
+
+[[exception]]
+project = "cup-agent"
+service = "cup-socket-proxy-unix"
+rule = "user"
+reason = "creates the unix socket in the root-owned cup_socket_bridge volume; read-only, cap_drop ALL"
+
+[[exception]]
+project = "cup-agent"
+service = "cup-socket-proxy-unix"
+rule = "image_pinned"
+reason = "alpine/socat publishes :latest as the maintained tag; tower-update.sh follows its digest with cool-down and rollback"
+
+# --- ClamAV
+[[exception]]
+project = "clamav"
+service = "clamav"
+rule = "user"
+reason = "scans every user's Nextcloud files and moves hits to quarantine: needs root's read access across owners"
+
+[[exception]]
+project = "clamav"
+service = "clamav"
+rule = "cap_drop"
+reason = "root scanner needs DAC_READ_SEARCH/DAC_OVERRIDE/CHOWN/FOWNER for quarantine; a tested reduced set is backlog"
+
+[[exception]]
+project = "clamav"
+service = "clamav"
+rule = "read_only"
+reason = "freshclam and the scan write logs, /tmp and state inside the image; not tested read-only yet (backlog)"
