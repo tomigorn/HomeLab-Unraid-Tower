@@ -34,6 +34,7 @@ super.dat
 
 # AI working files
 docs/superpowers/
+docs/working/
 .claude/settings.local.json
 CLAUDE.local.md
 AGENTS.md
