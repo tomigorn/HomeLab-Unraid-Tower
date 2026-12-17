@@ -13,7 +13,8 @@ What each stack changes beyond the plain image, and the check that proves it sur
 |---|---|---|
 | `nextcloud.health` | healthchecks on all three containers | the updater's verify needs a real health state |
 | `nextcloud.fixed-ips` | 172.20.0.2 db, .3 nextcloud, .4 redis on a fixed subnet | template rule `ipv4_address` |
-| `nextcloud.secrets-as-files` | passwords as `*_FILE` from `/run/tower-secrets/nextcloud` | env values show in `docker inspect` and through the Cup socket proxy |
+| `nextcloud.secrets-as-files` | passwords as `*_FILE` from `/mnt/data/system/secrets/nextcloud` | env values show in `docker inspect` and through the Cup socket proxy |
+| `nextcloud.secrets-persistent` | secret files on the pool (system subvolume: no snapshot, no backup copy), dir 700 root, `postgres_password` 400 uid 70, `admin_password` 400 root | Docker restarts the containers at boot before any `up.sh`: files in RAM were gone and nextcloud failed to start (2026-12-17) |
 | `nextcloud.datadir-0770` | datadir is `data/` below the share, 0770 33:33 | Unraid resets share roots to 0777 at every array start |
 | `nextcloud.direct-mounts` | `/mnt/data/...`, not `/mnt/user` | shfs cost ~40 ms per request |
 | `nextcloud.status` | installed, not in maintenance, no DB upgrade pending | a one-way upgrade must never be half done |

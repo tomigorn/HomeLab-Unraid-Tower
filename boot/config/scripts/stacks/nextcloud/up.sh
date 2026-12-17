@@ -22,7 +22,9 @@ SUBNET="172.20.0.0/16"              # fixed: the IPs below and Nextcloud's trust
 DB_IP="172.20.0.2"; NC_IP="172.20.0.3"; REDIS_IP="172.20.0.4"
 REDIS_USER="65180:65180"            # unique on tower (policy rule user_unique)
 # Passwords reach the containers as *_FILE, never as env (docker inspect and the Cup socket proxy would show them).
-RUN_SECRETS="/run/tower-secrets/nextcloud"   # a path, leak-check: ok
+# On the pool, not in RAM: Docker restarts the containers at array start before any up.sh, so the files must survive a reboot (2026-12-17). The system subvolume holds Docker itself (mounted first) and is neither snapshotted nor backed up.
+SECRETS_DIR="/mnt/data/system/secrets/nextcloud"   # a path, leak-check: ok
+PG_UID="70"                          # postgres:*-alpine re-reads its _FILE as this uid
 PG_PW="/run/secrets/postgres_password"; ADMIN_PW="/run/secrets/admin_password"   # paths in the containers, leak-check: ok
 # Pool paths, not /mnt/user: the shfs FUSE layer cost ~40 ms per request (shares are pool-only on "data", same folders).
 APPDATA="/mnt/data/appdata"
@@ -71,13 +73,16 @@ docker network inspect "$NET" >/dev/null 2>&1 || {
   log "creating network $NET ($SUBNET)"; docker network create --subnet "$SUBNET" --label tower.ipam=fixed "$NET" >/dev/null
 }
 
-# one file per password, in RAM, readable inside the containers (postgres re-reads it as uid 70); the folder is root-only on the host
-install -d -m 700 "$RUN_SECRETS"
-printf '%s' "$POSTGRES_PASSWORD" > "$RUN_SECRETS/postgres_password"
-printf '%s' "$NEXTCLOUD_ADMIN_PASSWORD" > "$RUN_SECRETS/admin_password"
-chmod 444 "$RUN_SECRETS/postgres_password" "$RUN_SECRETS/admin_password"
-
 mountpoint -q /mnt/data || { echo "!! /mnt/data not mounted" >&2; exit 1; }
+
+# put_secret <file> <owner> <value>: one file per password, readable only by the uid that needs it (root reads all), folder root-only
+put_secret() {
+  local tmp; tmp=$(umask 077; mktemp "$SECRETS_DIR/.tmp.XXXXXX")
+  printf '%s' "$3" > "$tmp"; chown "$2" "$tmp"; chmod 400 "$tmp"; mv -f "$tmp" "$SECRETS_DIR/$1"
+}
+install -d -m 700 -o root -g root "$(dirname "$SECRETS_DIR")" "$SECRETS_DIR"
+put_secret postgres_password "$PG_UID:$PG_UID" "$POSTGRES_PASSWORD"
+put_secret admin_password root:root "$NEXTCLOUD_ADMIN_PASSWORD"
 mkdir -p "${APPDATA}/nextcloud-db" "${APPDATA}/nextcloud-redis" "${APPDATA}/nextcloud" "${NC_DATA}"
 
 # Re-assert the datadir mode. Harmless if already correct, and it repairs the
@@ -105,7 +110,7 @@ docker run -d \
   --ip "$DB_IP" \
   --restart unless-stopped \
   -v "${APPDATA}/nextcloud-db:/var/lib/postgresql/data" \
-  -v "${RUN_SECRETS}/postgres_password:/run/secrets/postgres_password:ro" \
+  -v "${SECRETS_DIR}/postgres_password:/run/secrets/postgres_password:ro" \
   -e POSTGRES_DB="$POSTGRES_DB" \
   -e POSTGRES_USER="$POSTGRES_USER" \
   -e POSTGRES_PASSWORD_FILE="$PG_PW" \
@@ -158,8 +163,8 @@ docker run -d \
   -p "${HTTP_PORT}:80" \
   -v "${APPDATA}/nextcloud:/var/www/html" \
   -v "${NC_DATA}:/var/www/html/data" \
-  -v "${RUN_SECRETS}/postgres_password:/run/secrets/postgres_password:ro" \
-  -v "${RUN_SECRETS}/admin_password:/run/secrets/admin_password:ro" \
+  -v "${SECRETS_DIR}/postgres_password:/run/secrets/postgres_password:ro" \
+  -v "${SECRETS_DIR}/admin_password:/run/secrets/admin_password:ro" \
   -e POSTGRES_HOST="nextcloud-db" \
   -e POSTGRES_DB="$POSTGRES_DB" \
   -e POSTGRES_USER="$POSTGRES_USER" \

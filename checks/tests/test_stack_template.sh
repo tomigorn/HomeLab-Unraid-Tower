@@ -21,6 +21,18 @@ for d in "$STACKS"/*/; do
   [[ $nets == "$subs" ]] && ok "$s: every network has a fixed subnet ($nets)" || bad "$s: every network has a fixed subnet" "$nets created, $subs with --subnet"
   grep -nE -- '-e [A-Z_]*(PASSWORD|SECRET|TOKEN|KEY)=' "$up" | grep -v '_FILE=' > /tmp/tt.$$ && bad "$s: no secret passed as env value" "$(cat /tmp/tt.$$)" || ok "$s: no secret passed as env value"
   rm -f /tmp/tt.$$
+  # Docker restarts containers at array start before any up.sh runs: a bind source in RAM (/run, /tmp) is gone then, and Docker makes an empty dir in its place (2026-12-17 reboot: nextcloud exit 127)
+  ram=$(python3 - "$up" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+defs = dict(re.findall(r'^\s*([A-Z_][A-Z0-9_]*)="([^"$]*)"', src, re.M))
+for m in re.finditer(r'-v\s+"?([^":\s]+)', src):
+    path = re.sub(r'\$\{?([A-Z_][A-Z0-9_]*)\}?', lambda v: defs.get(v.group(1), v.group(0)), m.group(1))
+    if re.match(r'/(run|tmp|dev/shm)/', path):
+        print(path)
+PY
+)
+  [[ -z $ram ]] && ok "$s: no bind mount from RAM (survives a reboot)" || bad "$s: no bind mount from RAM (survives a reboot)" "$(xargs <<< "$ram")"
   sec=$(grep -oE '/boot/config/secrets/[A-Za-z0-9_.-]+\.env' "$up" | head -1)
   example=$(keys < "$d/.env.example" 2>/dev/null)
   if [[ -z $sec ]]; then
