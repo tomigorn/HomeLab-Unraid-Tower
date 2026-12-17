@@ -22,3 +22,4 @@
 - 2026-12-01 owner: hardware fault closed (cause was the PSU), board kept, the updater keeps applying changes.
 - 2026-12-01 owner: Nextcloud 34.0.6 applied (34.0.6.2).
 
+- 2026-12-17 owner OK: Nextcloud 34.0.6.2 → 35.0.4.3 (major, PHP 8.5.13, entrypoint ran the upgrade) and postgres:16-alpine rebuilt image (16.16 → 16.16, no on-disk change). Before: `pg_dump` + globals in fastpi `~/backups/tower-nextcloud-db/2026-12-17-pre-35.0.4*`, read-only snapshots `pre-35-20261217` of `nextcloud` + `appdata`. Rollback images `rollback.invalid/{nextcloud,postgres}:2026-12-17-tower`. Apps updated with it: user_oidc 8.13.0 unchanged, files_lock 35.0.1, office 1.1.0, twofactor_totp 17.1.0.
