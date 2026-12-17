@@ -24,7 +24,8 @@ boot/config/shares/*.cfg                           -> /boot/config/shares/
 | Path | Contents |
 |---|---|
 | `boot/` | Mirror of the server's flash. Deployment is a straight tree copy |
-| `bin/` | Tools that run **here**, on the workstation (e.g. `wake-tower.sh`) |
+| `bin/` | Tools that run **here**, on fastpi: updates (`tower-update.sh`, `tower-os-update.sh`), checks (`tower-verify.sh`, `tower-post-update-check.sh`), backup (`tower-nextcloud-backup.sh`), `wake-tower.sh` |
+| `checks/` | Same setup as fastpi: container policy (`scripts/policy_check.py` = fastpi's copy, `tower_policy.py` reads `docker inspect`), `policy-exceptions.toml`, `CUSTOMIZATIONS.md` + `post-update.d/`, tests |
 | `docs/` | Runbook, decisions and why, recovery procedures, open items |
 | `deploy/` | Push repo → server, and pull server → repo for drift checks |
 | `secrets/` | `*.env.example` templates only — real values never committed |
@@ -76,14 +77,16 @@ Build is in progress.
 - **`docs/05-todo.md`** — what is still open, ordered by risk. Start here.
 - **`docs/02-build-order.md`** — the live checklist, recording what is done and
   *how it was verified*.
-- **`docs/updates.md`** — what updates itself (plugins, Cup agent images; `bin/tower-update.sh` from fastpi) and what stays by hand (Unraid OS, Nextcloud).
+- **`docs/updates.md`** — what updates itself (plugins, stack images with backup and rollback, Unraid patch/minor in the weekly maintenance) and what stays by hand (one-way: new Nextcloud version, Postgres or Unraid major).
+- **Stacks** (`boot/config/scripts/stacks/<stack>/`): `up.sh`, `down.sh`, `.env.example` (keys of `/boot/config/secrets/<stack>.env`, 600, gitignored), fixed IPs; passwords reach containers as `*_FILE`. Template test: `TOWER=1 checks/tests/test_stack_template.sh`.
 
 Working today: btrfs RAID1 mirror, 6TB array disk, Wake-on-LAN, idle auto
 power-off, Nextcloud with version history, hourly btrfs snapshots, and a local
 backup to the 6TB.
 
-Not yet working: **notifications** (so failures are currently silent) and the
-**offsite backup**. See the TODO.
+Failed, rolled-back or unverified updates and a failed or missed weekly
+maintenance alert Telegram + email (fastpi Alertmanager, `docs/updates.md`).
+Not yet working: the **offsite backup**. See the TODO.
 
 Restores *have* been tested — a drill found and fixed a defect that would have
 made the Nextcloud database unrestorable (`docs/03-recovery.md`, S4b).
