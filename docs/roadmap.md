@@ -1,6 +1,7 @@
 # Roadmap (tower)
 
 ## Tower
+- 📋 Same setup as fastpi/beefy: template (scripts stay), runtime container policy, container policy, post-update checks, weekly auto-update with rollback and alerts → [spec](specs/same-setup-as-fastpi.md)
 - 🔨 Update automation, tower part: plugins and Cup agent images from fastpi, Nextcloud and Unraid reported only (725e77b 57ed5c5, [docs/updates.md](updates.md)) → [fastpi spec](https://github.com/tomigorn/HomeLab-FastPi/blob/main/docs/specs/update-automation.md)
 - ⏸️ Offsite backup (~41 GB of data): waits for the owner to enrol (⭐ Hetzner Storage Box BX11 + restic); tracked in the batch backlog
 - 📋 Nextcloud admin split phase 3 (SSO groups and policies, attended)
