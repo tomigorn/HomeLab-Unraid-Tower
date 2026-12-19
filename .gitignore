@@ -42,3 +42,6 @@ AGENTS.md
 # python caches
 __pycache__/
 *.pyc
+
+# local backup copies of scripts (history is in git)
+*.bak-*
