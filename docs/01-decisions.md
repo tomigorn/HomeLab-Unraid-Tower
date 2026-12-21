@@ -362,12 +362,7 @@ and returns through the same tunnel — so LAN and internet clients are
 indistinguishable at the IP layer on that hostname. Hence a hard deny there plus
 a LAN-only address here.
 
-**Accepted residual risk.** `admin`'s password still authenticates against
-WebDAV and OCS from the internet; those endpoints must stay public for sync
-clients. Nextcloud's built-in brute-force protection (429 after 10 failures in
-30 minutes) covers them, and it sees real client IPs because `trusted_proxies`
-is set. Give `admin` a long random password and enable Nextcloud's own TOTP on
-it.
+**WebDAV and OCS take app passwords only** (`token_auth_enforced`, 2026-12-21, `configure.sh`). Those endpoints stay public for sync clients, which get their app password through Login Flow v2 ("Log in" in the client). A login password, `admin`'s above all, gets 401 there; browser logins (SSO, the LAN break-glass) and `occ` are unaffected. Before that, `admin`'s password authenticated WebDAV/OCS from the internet. Nextcloud's brute-force protection (429 after 10 failures in 30 minutes) stays as the second layer.
 
 **Dependency introduced:** Nextcloud login now requires `fastpi` to be up. If
 `fastpi` is down, nobody can log in except via the LAN break-glass path above.

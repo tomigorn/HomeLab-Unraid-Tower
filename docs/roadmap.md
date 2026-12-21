@@ -7,10 +7,12 @@
 - 📋 Nextcloud admin split phase 3 (SSO groups and policies, attended)
 
 ## By hand
+- ✋ Log in once at `https://cloud.holy-grail.ch` (LAN) with Holy Grail and see Files: closes item 6 of [spec](specs/archive/token-auth-enforced.md) (the canary stopped at the SSO consent page).
 - ✋ Unraid webGUI, Settings, Notifications, Telegram, Test: one message must arrive ([spec](specs/archive/back-to-normal.md)).
 - ✋ Burn-in cleanup and NVMe swap (ShiJi out, Intel in): list in [spec](specs/archive/back-to-normal.md).
 
 ## Done
+- ✅ Tower: Nextcloud WebDAV/OCS take app passwords only, `token_auth_enforced` (2026-12-21) → [spec](specs/archive/token-auth-enforced.md)
 - ✅ Tower: Nextcloud on direct `/mnt/data` mounts, no `shfs`: `status.php` 71 → 16 ms, PROPFIND 127 → 52 ms p50 on the LAN (2026-12-01) → notes `latency-resource-review-2026-11.md` T1
 - ✅ Tower: idle power-off after 15 min instead of 30, SMR HDD keeps 30 min without writes (2026-12-01)
 - ✅ Tower: Nextcloud 34.0.5 → 34.0.6 (2026-12-01, owner OK 2026-11-30; DB dump and snapshots taken first)

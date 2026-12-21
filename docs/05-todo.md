@@ -383,7 +383,7 @@ Still untested:
 
 ## 🔵 Housekeeping
 
-- [ ] **After the 2026-10-19 reinstall:** log in once at
+- [x] **After the 2026-10-19 reinstall:** (checked 2026-12-21: `admin` disabled, last seen 2026-10-19) log in once at
       `https://cloud.holy-grail.ch` with Holy Grail (user in `cloud-admins`),
       then `docker exec -u www-data nextcloud php occ user:disable admin`.
 - [ ] Delete the old Nextcloud state once nothing is missed:
