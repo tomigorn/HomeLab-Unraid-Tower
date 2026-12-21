@@ -19,6 +19,7 @@ What each stack changes beyond the plain image, and the check that proves it sur
 | `nextcloud.direct-mounts` | `/mnt/data/...`, not `/mnt/user` | shfs cost ~40 ms per request |
 | `nextcloud.status` | installed, not in maintenance, no DB upgrade pending | a one-way upgrade must never be half done |
 | `nextcloud.sso-login` | `/login` → user_oidc | login only through the SSO |
+| `nextcloud.token-auth-enforced` | `token_auth_enforced` on (`configure.sh`), local `admin` disabled | WebDAV/OCS take app passwords only: a login password (admin's above all) never authenticates there (D13) |
 | `nextcloud.sso-host-pin` | `sso.holy-grail.ch` pinned to fastpi | LAN would resolve it through Cloudflare |
 | `nextcloud.overwrite` | `overwriteprotocol` https, public CLI URL | links and redirects behind Traefik |
 | `nextcloud.redis-cache` | Redis for locking and cache | file locking under concurrent access |

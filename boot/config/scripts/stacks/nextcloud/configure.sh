@@ -33,6 +33,8 @@ occ config:system:set trusted_proxies 0 --value=172.24.0.1
 occ config:system:set trusted_proxies 1 --value=192.168.1.2
 occ config:system:set maintenance_window_start --type=integer --value=1
 occ config:system:set default_phone_region --value=CH
+# WebDAV/OCS take app passwords only (Login Flow v2): a login password, above all the local admin's, never works there
+occ config:system:set token_auth_enforced --type=boolean --value=true
 occ config:system:set user_oidc login_label --value="Login with Holy Grail"
 occ background:cron
 

@@ -14,6 +14,8 @@ if want nextcloud nextcloud-db nextcloud-redis; then
   check nextcloud.status '^"installed":true,"maintenance":false,"needsDbUpgrade":false$' "$(curl -s -m 10 http://192.168.1.101:8080/status.php | grep -o '"installed":[a-z]*,"maintenance":[a-z]*,"needsDbUpgrade":[a-z]*')"
   # login goes to the SSO (user_oidc), never a local password form
   check nextcloud.sso-login '^302 https://cloud\.holy-grail\.ch/apps/user_oidc/login/' "$(curl -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' https://cloud.holy-grail.ch/login)"
+  # WebDAV/OCS take app passwords only (Login Flow v2), never a login password; local admin stays disabled (D13)
+  check nextcloud.token-auth-enforced '^true enabled: false$' "$(T 'docker exec -u www-data nextcloud php occ config:system:get token_auth_enforced; docker exec -u www-data nextcloud php occ user:info admin | grep -o "enabled: [a-z]*"' | xargs)"
   check nextcloud.sso-host-pin '^192\.168\.1\.2 sso\.holy-grail\.ch$' "$(T 'docker exec nextcloud grep -m1 sso.holy-grail.ch /etc/hosts' | xargs)"
   check nextcloud.overwrite '^https https://cloud\.holy-grail\.ch$' "$(T 'docker exec -u www-data nextcloud php occ config:system:get overwriteprotocol; docker exec -u www-data nextcloud php occ config:system:get overwrite.cli.url' | xargs)"
   check nextcloud.redis-cache '^\\OC\\Memcache\\Redis PONG$' "$(T 'docker exec -u www-data nextcloud php occ config:system:get memcache.locking; docker exec nextcloud-redis redis-cli ping' | paste -sd' ')"
