@@ -14,7 +14,7 @@ A Nextcloud login password (above all the local `admin` one) no longer authentic
 | 3 | Check `nextcloud.token-auth-enforced`, failing before the switch | check run | ✅ FAIL before, PASS after (14/14) |
 | 4 | WebDAV PROPFIND with a login password → 401, LAN via Traefik and `:8080` | real `curl` | ✅ 207 before → 401 after, both |
 | 5 | Same with an app password → 207; test user deleted after | real `curl` | ✅ 207 both; `tokentest` deleted |
-| 6 | SSO web login still works | redirect chain + real canary login (verifier) | ◐ `/login` → 302 user_oidc → 303 sso ✅; real canary login passed password + TOTP but stopped at the SSO's first-time consent page (screenshot tool can't click Continue), Files not shown |
+| 6 | SSO web login still works | redirect chain + real login | ✅ `/login` → 302 user_oidc → 303 sso; real login by the owner 2026-12-22 lands in Files (the canary run stopped at the SSO's first-time consent page) |
 | 7 | From outside (Cloudflare edge) still 403 | `curl --resolve` | ✅ 403 |
 | 8 | Local `admin` disabled | `occ user:info admin` | ✅ enabled: false |
 | 9 | Canary back to no groups and disabled; tower inhibit removed | Authentik shell, `ls` | ✅ |

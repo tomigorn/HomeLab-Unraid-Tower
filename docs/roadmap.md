@@ -7,7 +7,6 @@
 - 📋 Nextcloud admin split phase 3 (SSO groups and policies, attended)
 
 ## By hand
-- ✋ Log in once at `https://cloud.holy-grail.ch` (LAN) with Holy Grail and see Files: closes item 6 of [spec](specs/archive/token-auth-enforced.md) (the canary stopped at the SSO consent page).
 - ✋ Unraid webGUI, Settings, Notifications, Telegram, Test: one message must arrive ([spec](specs/archive/back-to-normal.md)).
 - ✋ Burn-in cleanup and NVMe swap (ShiJi out, Intel in): list in [spec](specs/archive/back-to-normal.md).
 
